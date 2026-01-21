@@ -1,0 +1,159 @@
+# =============================================================================
+# Partitioned Data Pipeline Demo - Pipelines with run_id Partitioning
+# =============================================================================
+#
+# This demo shows how run_id partitioning enables:
+# 1. Independent materialization of each run_id
+# 2. Backfill specific run_ids without affecting others
+# 3. Clear visibility into which run_ids have been processed
+# 4. Parallel execution across run_ids
+#
+# Configuration still supports environment variables:
+#   ${VAR_NAME:default_value}
+#
+# =============================================================================
+
+# =============================================================================
+# SALES PIPELINE - Partitioned by run_id
+# =============================================================================
+#
+# This pipeline has 5 run_id partitions that can be materialized independently.
+# Each run_id represents a distinct data batch or processing run.
+
+type: partitioned_pipeline.components.PartitionedDataPipelineComponent
+attributes:
+  pipeline_name: sales
+  demo_mode: true  # Override with DEMO_MODE env var if needed
+
+  # Run IDs define the partitions - each becomes a separate partition key
+  run_ids:
+    - "run_2024_q1"
+    - "run_2024_q2"
+    - "run_2024_q3"
+    - "run_2024_q4"
+    - "run_2024_annual"
+
+  date_range:
+    start_date: "2024-01-01"
+    end_date: "2024-06-30"
+    include_today: false
+
+  environment:
+    environment: dev
+    api_endpoint: "https://api.sales-system.example.com/v2"
+    database_connection: "postgresql://localhost:5432/sales_db"
+    enable_ssl: true
+
+  processing:
+    batch_size: 5000
+    max_retries: 3
+    filter_expression: "status = 'completed'"
+    output_format: parquet
+    enable_deduplication: true
+    compression: snappy
+
+---
+# =============================================================================
+# MARKETING PIPELINE - Partitioned by run_id
+# =============================================================================
+#
+# Marketing pipeline with different run_id partitions for campaign tracking.
+
+type: partitioned_pipeline.components.PartitionedDataPipelineComponent
+attributes:
+  pipeline_name: marketing
+  demo_mode: true
+
+  # Marketing uses campaign-based run IDs
+  run_ids:
+    - "campaign_spring_2024"
+    - "campaign_summer_2024"
+    - "campaign_fall_2024"
+    - "campaign_holiday_2024"
+
+  date_range:
+    start_date: "2024-10-01"
+    end_date: "2024-12-31"
+    include_today: true
+
+  environment:
+    environment: staging
+    api_endpoint: "https://staging.marketing-api.example.com/v1"
+    database_connection: "postgresql://staging-db:5432/marketing"
+    enable_ssl: true
+
+  processing:
+    batch_size: 10000
+    max_retries: 5
+    filter_expression: "campaign_active = true"
+    output_format: csv
+    enable_deduplication: true
+    compression: gzip
+
+---
+# =============================================================================
+# SCHEDULES
+# =============================================================================
+
+# Daily Sales Pipeline - 6 AM UTC daily
+# Runs ALL partitions (all run_ids) on schedule
+type: partitioned_pipeline.components.ScheduledJobComponent
+attributes:
+  job_name: daily_sales_pipeline
+  cron_schedule: "0 6 * * *"
+  asset_keys:
+    - "raw/sales_ingested"
+    - "processed/sales_cleaned"
+    - "processed/sales_aggregated"
+    - "enriched/sales_enriched"
+    - "export/sales_output"
+
+---
+# Weekly Marketing Pipeline - Monday 8 AM UTC
+# Runs ALL marketing partitions
+type: partitioned_pipeline.components.ScheduledJobComponent
+attributes:
+  job_name: weekly_marketing_pipeline
+  cron_schedule: "0 8 * * 1"
+  asset_keys:
+    - "raw/marketing_ingested"
+    - "processed/marketing_cleaned"
+    - "processed/marketing_aggregated"
+    - "enriched/marketing_enriched"
+    - "export/marketing_output"
+
+---
+# Quarterly Sales Run - First of month, runs specific quarterly partitions
+type: partitioned_pipeline.components.ScheduledJobComponent
+attributes:
+  job_name: quarterly_sales_run
+  cron_schedule: "0 1 1 1,4,7,10 *"
+  asset_keys:
+    - "raw/sales_ingested"
+    - "processed/sales_cleaned"
+    - "processed/sales_aggregated"
+    - "enriched/sales_enriched"
+    - "export/sales_output"
+  partition_keys:
+    - "run_2024_q1"
+    - "run_2024_q2"
+    - "run_2024_q3"
+    - "run_2024_q4"
+
+---
+# Hourly Sales Export Job
+type: partitioned_pipeline.components.ScheduledJobComponent
+attributes:
+  job_name: hourly_sales_exports
+  cron_schedule: "0 * * * *"
+  asset_keys:
+    - "export/sales_output"
+
+---
+# Hourly Marketing Export Job
+type: partitioned_pipeline.components.ScheduledJobComponent
+attributes:
+  job_name: hourly_marketing_exports
+  cron_schedule: "0 * * * *"
+  asset_keys:
+    - "export/marketing_output"
